@@ -6,15 +6,24 @@ Scout è il primo pezzo. È un programma Python che usa i dati pubblici NASA/JPL
 
 ## Cosa ho trovato finora
 
-- 123 asteroidi raggiungibili con i vincoli attuali. Il più facile è 2000 SG344.
-- Ho interrogato la NASA sulla composizione di tutti e 123: **0 conosciuti, 123 sconosciuti**. I bersagli più facili da raggiungere sono quelli di cui nessuno sa cosa contengono.
+- 635 asteroidi raggiungibili con i vincoli attuali. Il più facile è 2000 SG344, delta-v 3.563 km/s. Il più grande è 2001 CQ36, magnitudine H 22.74.
+
+- Ho interrogato la NASA sulla composizione di tutti e 635: **0 conosciuti, 635 sconosciuti**. I bersagli più facili da raggiungere sono quelli di cui nessuno sa cosa contengono.
+
+- Il miglior compromesso tra facilità e grandezza è 2010 CW266.
+
 - I risultati sono salvati in un database SQLite mio, con la data di ogni rilevazione.
 
 ## Come è fatto
 
 - Python, senza librerie esterne
+
 - Dati NASA/JPL: NHATS per la raggiungibilità, SBDB per le proprietà fisiche
-- Database SQLite per tenere i dati anche offline
+
+- Un unico database SQLite con nome, delta-v in km/s, magnitudine H e tipo spettrale di ogni asteroide
+
+- Ricerca nascosta con contatore in tempo reale, poi un menu per interrogare il database: i più facili, i più grandi, facili e grandi insieme, quelli di tipo conosciuto
+
 - Scritto e provato dal telefono, su Google Colab
 
 ## Dove voglio arrivare
