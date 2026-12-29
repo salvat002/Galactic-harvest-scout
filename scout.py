@@ -1,73 +1,129 @@
-"""Galactic Harvest Scout v1.0
+"""
+Galactic Harvest - Scout v2
 
-Scarica dalla NASA/JPL gli asteroidi vicini alla Terra piu' raggiungibili,
-ne raccoglie delta-v, magnitudine H e tipo spettrale, li salva in un
-database SQLite e permette di interrogarli dal menu.
+Trova gli asteroidi vicini alla Terra raggiungibili con i dati
+NASA/JPL, controlla se la NASA conosce la loro composizione e
+salva i risultati in un database SQLite. Se la ricerca si
+interrompe, alla ripartenza salta quelli già salvati.
 
 Salvatore Trubia, 2026. Tutti i diritti riservati.
 """
 
-import urllib.request, json, sqlite3, time
+import json
+import sqlite3
+import time
+import urllib.request
 from datetime import date
 
-print("GH Scout v1.0 - Ricerca in corso...")
-url_nhats = "https://ssd-api.jpl.nasa.gov/nhats.api?dv=6&dur=360&stay=8&launch=2020-2045"
-req = urllib.request.Request(url_nhats, headers={"User-Agent": "GalacticHarvestScout"})
-with urllib.request.urlopen(req) as r:
-    dati = json.load(r)["data"]
+NHATS_URL = (
+    "https://ssd-api.jpl.nasa.gov/nhats.api"
+    "?dv=12&dur=450&stay=8&launch=2020-2045"
+)
+SBDB_URL = "https://ssd-api.jpl.nasa.gov/sbdb.api?sstr={}&phys-par=true"
+
+
+def scarica_json(url):
+    for tentativo in range(5):
+        try:
+            richiesta = urllib.request.Request(
+                url, headers={"User-Agent": "GalacticHarvestScout"}
+            )
+            with urllib.request.urlopen(richiesta, timeout=60) as risposta:
+                return json.load(risposta)
+        except Exception:
+            attesa = 5 * (tentativo + 1)
+            time.sleep(attesa)
+    raise RuntimeError("La NASA non risponde dopo 5 tentativi")
+
 
 conn = sqlite3.connect("galactic_harvest.db")
-try:
-    cur = conn.cursor()
-    cur.execute("CREATE TABLE IF NOT EXISTS asteroidi (nome TEXT, delta_v REAL, h REAL, tipo TEXT, data TEXT)")
-    cur.execute("DELETE FROM asteroidi")
-    controllati = 0
-    conosciuti = 0
-    for a in dati:
-        nome = a["des"]
-        delta_v = a["min_dv"]["dv"]
-        url = "https://ssd-api.jpl.nasa.gov/sbdb.api?sstr=" + nome.replace(" ", "%20") + "&phys-par=true"
-        req = urllib.request.Request(url, headers={"User-Agent": "GalacticHarvestScout"})
-        with urllib.request.urlopen(req) as r:
-            risposta = json.load(r)
-        h = None
-        tipo = "sconosciuto"
+cur = conn.cursor()
+cur.execute(
+    "CREATE TABLE IF NOT EXISTS asteroidi "
+    "(nome TEXT PRIMARY KEY, delta_v REAL, h REAL, tipo TEXT, data TEXT)"
+)
+conn.commit()
+
+gia_salvati = set(riga[0] for riga in cur.execute("SELECT nome FROM asteroidi"))
+print(f"Già salvati nel database: {len(gia_salvati)}")
+
+asteroidi = scarica_json(NHATS_URL)["data"]
+print(f"Asteroidi da controllare: {len(asteroidi)}")
+
+controllati = 0
+errori = 0
+for asteroide in asteroidi:
+    nome = asteroide["des"]
+    controllati += 1
+    if nome in gia_salvati:
+        continue
+    delta_v = asteroide["min_dv"]["dv"]
+    h = None
+    tipo = "sconosciuto"
+    try:
+        risposta = scarica_json(SBDB_URL.format(nome.replace(" ", "%20")))
         for voce in risposta.get("phys_par", []):
             if voce["name"] == "H":
                 h = float(voce["value"])
             if voce["name"] == "spec_T":
                 tipo = voce["value"]
-        cur.execute("INSERT INTO asteroidi VALUES (?, ?, ?, ?, ?)", (nome, delta_v, h, tipo, str(date.today())))
-        controllati = controllati + 1
-        if tipo != "sconosciuto":
-            conosciuti = conosciuti + 1
-        print("Controllati:", controllati, "/", len(dati), "| Conosciuti:", conosciuti, "| Sconosciuti:", controllati - conosciuti, end="\r")
-        time.sleep(0.5)
+    except Exception:
+        errori += 1
+    cur.execute(
+        "INSERT OR IGNORE INTO asteroidi VALUES (?, ?, ?, ?, ?)",
+        (nome, delta_v, h, tipo, str(date.today())),
+    )
     conn.commit()
-    print()
-    print("Ricerca finita. Asteroidi salvati:", controllati)
-    print("1 - I più facili da raggiungere")
-    print("2 - I più grandi")
-    print("3 - Facili e grandi insieme")
-    print("4 - Quelli di tipo conosciuto")
-    scelta = input("Scegli un numero: ")
-    if scelta == "1":
-        ordine = "delta_v"
-    elif scelta == "2":
-        ordine = "h"
-    elif scelta == "3":
-        ordine = "delta_v + h"
-    else:
-        ordine = "nome"
-    if scelta == "4":
-        cur.execute("SELECT nome, delta_v, h, tipo FROM asteroidi WHERE tipo != 'sconosciuto'")
-    else:
-        cur.execute("SELECT nome, delta_v, h, tipo FROM asteroidi ORDER BY " + ordine + " LIMIT 10")
-    righe = cur.fetchall()
+    if controllati % 100 == 0:
+        print(f"Controllati: {controllati} / {len(asteroidi)} | Errori: {errori}")
+    time.sleep(0.5)
+
+totale = cur.execute("SELECT COUNT(*) FROM asteroidi").fetchone()[0]
+conosciuti = cur.execute(
+    "SELECT COUNT(*) FROM asteroidi WHERE tipo != 'sconosciuto'"
+).fetchone()[0]
+print(f"Ricerca finita. Asteroidi salvati: {totale}")
+print(f"Conosciuti: {conosciuti} | Sconosciuti: {totale - conosciuti}")
+
+domande = {
+    "1": (
+        "I più facili da raggiungere",
+        "SELECT nome, delta_v, h, tipo FROM asteroidi ORDER BY delta_v LIMIT 10",
+    ),
+    "2": (
+        "I più grandi",
+        "SELECT nome, delta_v, h, tipo FROM asteroidi "
+        "WHERE h IS NOT NULL ORDER BY h LIMIT 10",
+    ),
+    "3": (
+        "Facili e grandi insieme",
+        "SELECT nome, delta_v, h, tipo FROM asteroidi "
+        "WHERE h IS NOT NULL ORDER BY delta_v + h LIMIT 10",
+    ),
+    "4": (
+        "Quelli di tipo conosciuto",
+        "SELECT nome, delta_v, h, tipo FROM asteroidi WHERE tipo != 'sconosciuto'",
+    ),
+}
+
+while True:
+    print("\nCosa vuoi sapere?")
+    for numero, (titolo, query) in domande.items():
+        print(f"{numero} - {titolo}")
+    print("0 - Esci")
+    scelta = input("Scelta: ")
+    if scelta == "0":
+        break
+    if scelta not in domande:
+        print("Scelta non valida")
+        continue
+    titolo, query = domande[scelta]
+    print(titolo)
+    righe = cur.execute(query).fetchall()
     if len(righe) == 0:
         print("Nessun asteroide trovato: la NASA non conosce il tipo di nessuno.")
-    else:
-        for nome, delta_v, h, tipo in righe:
-            print("Nome:", nome, "| Delta-v km/s:", delta_v, "| H:", h, "| Tipo:", tipo)
-finally:
-    conn.close()
+    for nome, delta_v, h, tipo in righe:
+        print(f"Nome: {nome} | Delta-v km/s: {delta_v} | H: {h} | Tipo: {tipo}")
+
+conn.close()
+print("Fatto.")
